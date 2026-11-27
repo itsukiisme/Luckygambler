@@ -237,12 +237,18 @@ public class GambleScreenHandler extends ScreenHandler {
 			if (hit) {
 				tier = targetTier;
 				reward = GamblingLoot.stackOf(target, targetTier, random);
-			} else {
-				GamblingLoot.Tier lower = GamblingLoot.Tier.values()[Math.max(0, targetTier.ordinal() - 2)];
-				GamblingLoot.Result consolation = GamblingLoot.randomFromTier(lower, random, session.features);
-				tier = consolation.tier();
-				reward = consolation.stack();
-			}
+			} else if (random.nextDouble() < GamblingLoot.CONSOLATION_CHANCE) {
+					// Rare, weaker consolation prize (several tiers below the one you went for).
+					int lowerIndex = Math.max(0, targetTier.ordinal() - GamblingLoot.CONSOLATION_TIER_DROP);
+					GamblingLoot.Tier lower = GamblingLoot.Tier.values()[lowerIndex];
+					GamblingLoot.Result consolation = GamblingLoot.randomFromTier(lower, random, session.features);
+					tier = consolation.tier();
+					reward = consolation.stack();
+				} else {
+					// Most misses give nothing at all: the wager is simply gone.
+					tier = GamblingLoot.Tier.BUST;
+					reward = ItemStack.EMPTY;
+				}
 		} else {
 			double level = GamblingLoot.luckLevel(wagerValue);
 			GamblingLoot.Result result = GamblingLoot.roll(random, level, playerLuck, session.features);
@@ -253,14 +259,17 @@ public class GambleScreenHandler extends ScreenHandler {
 
 		session.wager.clear();
 
-		session.lastReward = reward.copy();
+		boolean nothing = reward.isEmpty();
+		session.lastReward = nothing ? new ItemStack(Items.BARRIER) : reward.copy();
 		session.lastTier = tier;
 		session.lastHit = hit;
 		session.lastWasTarget = target != null;
 
-		Text rewardName = reward.getName();
-		int rewardCount = reward.getCount();
-		player.getInventory().offerOrDrop(reward);
+		Text rewardName = nothing ? Text.literal("nothing") : reward.getName();
+		int rewardCount = nothing ? 0 : reward.getCount();
+		if (!nothing) {
+			player.getInventory().offerOrDrop(reward);
+		}
 
 		player.sendMessage(
 			Text.literal("You gambled " + itemCount + " item" + (itemCount == 1 ? "" : "s") + " (value " + format(wagerValue) + ")")
@@ -269,12 +278,20 @@ public class GambleScreenHandler extends ScreenHandler {
 		);
 
 		if (target != null && !hit) {
-			player.sendMessage(
-				Text.literal("MISSED! ").formatted(Formatting.RED, Formatting.BOLD)
-					.append(Text.literal(String.format("(%.1f%% chance) Consolation prize: %dx ", chance * 100.0, rewardCount)).formatted(Formatting.GRAY))
-					.append(rewardName),
-				false
-			);
+			if (nothing) {
+				player.sendMessage(
+					Text.literal("MISSED! ").formatted(Formatting.RED, Formatting.BOLD)
+						.append(Text.literal(String.format("(%.1f%% chance) Your wager is gone.", chance * 100.0)).formatted(Formatting.GRAY)),
+					false
+				);
+			} else {
+				player.sendMessage(
+					Text.literal("MISSED! ").formatted(Formatting.RED, Formatting.BOLD)
+						.append(Text.literal(String.format("(%.1f%% chance) Lucky consolation: %dx ", chance * 100.0, rewardCount)).formatted(Formatting.GRAY))
+						.append(rewardName),
+					false
+				);
+			}
 		} else {
 			String headline = target != null ? "PRIZE WON! " : (tier == GamblingLoot.Tier.BUST ? "BUST! " : "[" + tier.label + "] ");
 			player.sendMessage(
@@ -450,7 +467,7 @@ public class GambleScreenHandler extends ScreenHandler {
 		gambleLore.add(GuiUtil.line("Wager: " + itemCount + " item" + (itemCount == 1 ? "" : "s") + " (value " + format(wagerValue) + ")", Formatting.GRAY));
 		if (target != null) {
 			gambleLore.add(GuiUtil.line(String.format("Win chance: %.1f%%", shownChance * 100.0), Formatting.WHITE));
-			gambleLore.add(GuiUtil.line("Miss = lose your wager, get a small consolation prize", Formatting.GRAY));
+			gambleLore.add(GuiUtil.line("Miss = your wager is lost (rarely a small consolation)", Formatting.GRAY));
 		} else {
 			gambleLore.add(GuiUtil.line("Prize: random", Formatting.WHITE));
 		}
@@ -488,7 +505,9 @@ public class GambleScreenHandler extends ScreenHandler {
 		} else {
 			ItemStack shown = session.lastReward.copy();
 			GamblingLoot.Tier lastTier = session.lastTier;
-			String verdict = session.lastWasTarget ? (session.lastHit ? "You won your prize!" : "Missed. Consolation prize.") : "Random prize";
+			String verdict = session.lastWasTarget
+				? (session.lastHit ? "You won your prize!" : (session.lastReward.isOf(Items.BARRIER) ? "Missed. Nothing this time." : "Missed. Lucky consolation."))
+				: "Random prize";
 			shown.set(DataComponentTypes.LORE, new LoreComponent(new ArrayList<>(List.of(
 				GuiUtil.line("Last result: " + verdict, session.lastHit ? Formatting.GREEN : Formatting.RED),
 				GuiUtil.line("Tier: " + lastTier.label, lastTier.color)

@@ -30,7 +30,7 @@ Type **/gamble** to open the gambling screen. It is a normal chest-style screen,
 | Epic | 32% |
 | Legendary | 18% |
 
-- A miss loses your wager and gives a small consolation prize.
+- A miss loses your wager. Only an 8% chance of a small consolation prize (3 tiers below the one you wanted); otherwise you get nothing.
 - **No prize chosen:** a random prize, and a bigger wager makes rare tiers likelier.
 - Epic and Legendary wins are announced to the whole server.
 - `/gamble odds` shows random-prize odds by luck level.

@@ -71,6 +71,10 @@ public final class GamblingLoot {
 	public static final double STACK_EXPONENT = 0.75;
 	/** Target mode: wager/prize ratio at which you reach half of the tier's max chance. */
 	public static final double HALF_RATIO = 1.5;
+	/** Target mode: chance of getting ANY consolation prize after a miss (otherwise you get nothing). */
+	public static final double CONSOLATION_CHANCE = 0.08;
+	/** A consolation prize comes from this many tiers below the prize you went for. */
+	public static final int CONSOLATION_TIER_DROP = 3;
 	/** Random mode: wager value at which you reach half of the max luck level. */
 	public static final double LEVEL_HALF_VALUE = 40.0;
 
