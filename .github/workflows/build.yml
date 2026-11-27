@@ -2,7 +2,11 @@ name: Build jar
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -18,9 +22,26 @@ jobs:
           gradle-version: current
       - name: Build
         run: gradle build
+      - name: Collect jar
+        run: |
+          mkdir -p dist
+          cp build/libs/lucky-gambler-*[0-9].jar dist/lucky-gambler.jar
+          ls -la dist
       - uses: actions/upload-artifact@v4
         with:
           name: lucky-gambler-jar
-          path: |
-            build/libs/*.jar
-            !build/libs/*-sources.jar
+          path: dist/lucky-gambler.jar
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.0.${{ github.run_number }}" dist/lucky-gambler.jar \
+            --title "Lucky Gambler build ${{ github.run_number }}" \
+            --notes "Fabric 1.21.11 mod. Put lucky-gambler.jar and Fabric API in your mods folder."
+      - name: Commit jar to repo
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add -f dist/lucky-gambler.jar
+          git commit -m "Add built jar [skip ci]" || echo "nothing to commit"
+          git push
