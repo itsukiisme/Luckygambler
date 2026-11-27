@@ -5,11 +5,14 @@ import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import net.minecraft.component.DataComponentTypes;
 import net.minecraft.inventory.Inventory;
+import net.minecraft.item.BlockItem;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -193,6 +196,84 @@ public final class GamblingLoot {
 		};
 
 		return byName.ordinal() >= byRarity.ordinal() ? byName : byRarity;
+	}
+
+	// ---------------------------------------------------------------------------------
+	// Categories and search (used by the prize picker)
+	// ---------------------------------------------------------------------------------
+
+	public enum Category {
+		BLOCKS("Blocks", Items.GRASS_BLOCK),
+		TOOLS("Tools", Items.IRON_PICKAXE),
+		COMBAT("Combat", Items.IRON_SWORD),
+		FOOD("Food", Items.COOKED_BEEF),
+		OTHER("Other", Items.ENDER_PEARL);
+
+		public final String label;
+		public final Item icon;
+
+		Category(String label, Item icon) {
+			this.label = label;
+			this.icon = icon;
+		}
+	}
+
+	private static final Set<String> COMBAT_IDS = Set.of(
+		"bow", "crossbow", "trident", "mace", "shield", "totem_of_undying", "elytra",
+		"arrow", "spectral_arrow", "wind_charge", "fire_charge"
+	);
+	private static final Set<String> TOOL_IDS = Set.of(
+		"shears", "fishing_rod", "flint_and_steel", "compass", "clock", "brush", "spyglass", "lead",
+		"carrot_on_a_stick", "warped_fungus_on_a_stick", "recovery_compass"
+	);
+
+	private static final Map<Item, Category> CATEGORY_CACHE = new ConcurrentHashMap<>();
+	private static final Map<Item, String> NAME_CACHE = new ConcurrentHashMap<>();
+
+	public static Category category(Item item) {
+		return CATEGORY_CACHE.computeIfAbsent(item, GamblingLoot::computeCategory);
+	}
+
+	private static Category computeCategory(Item item) {
+		String id = Registries.ITEM.getId(item).getPath();
+		if (id.endsWith("sword") || id.endsWith("helmet") || id.endsWith("chestplate")
+			|| id.endsWith("leggings") || id.endsWith("boots") || COMBAT_IDS.contains(id)) {
+			return Category.COMBAT;
+		}
+		if (id.endsWith("axe") || id.endsWith("shovel") || id.endsWith("hoe")
+			|| id.contains("bucket") || TOOL_IDS.contains(id)) {
+			return Category.TOOLS;
+		}
+		if (item.getDefaultStack().contains(DataComponentTypes.FOOD)) {
+			return Category.FOOD;
+		}
+		if (item instanceof BlockItem) {
+			return Category.BLOCKS;
+		}
+		return Category.OTHER;
+	}
+
+	/** Lower-case English display name, e.g. "diamond sword". */
+	public static String displayName(Item item) {
+		return NAME_CACHE.computeIfAbsent(item, i -> i.getName().getString().toLowerCase(Locale.ROOT));
+	}
+
+	/** True if every word of the query appears in the item's id or display name. */
+	public static boolean matchesSearch(Item item, String query) {
+		if (query == null) {
+			return true;
+		}
+		String trimmed = query.toLowerCase(Locale.ROOT).trim();
+		if (trimmed.isEmpty()) {
+			return true;
+		}
+		String haystack = Registries.ITEM.getId(item).getPath().replace('_', ' ') + " " + displayName(item);
+		for (String word : trimmed.split("\\s+")) {
+			if (!haystack.contains(word)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	// ---------------------------------------------------------------------------------

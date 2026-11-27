@@ -2,6 +2,7 @@ package com.luckygambler;
 
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -25,7 +26,26 @@ public final class GambleCommand {
 				.executes(context -> open(context.getSource()))
 				.then(CommandManager.literal("odds")
 					.executes(context -> showOdds(context.getSource())))
+				.then(CommandManager.literal("search")
+					.then(CommandManager.argument("name", StringArgumentType.greedyString())
+						.executes(context -> search(context.getSource(), StringArgumentType.getString(context, "name")))))
 		);
+	}
+
+	/** /gamble search <name>: open the prize picker already filtered by that name. */
+	private static int search(ServerCommandSource source, String query) throws CommandSyntaxException {
+		ServerPlayerEntity player = source.getPlayerOrThrow();
+		ServerWorld world = source.getWorld();
+
+		GambleSession session = GambleSession.of(player);
+		session.world = world;
+		session.features = world.getEnabledFeatures();
+		session.awaitingSearch = false;
+		session.search = query;
+		session.page = 0;
+
+		GuiUtil.openPicker(player, session);
+		return Command.SINGLE_SUCCESS;
 	}
 
 	private static int open(ServerCommandSource source) throws CommandSyntaxException {
@@ -35,6 +55,7 @@ public final class GambleCommand {
 		GambleSession session = GambleSession.of(player);
 		session.world = world;
 		session.features = world.getEnabledFeatures();
+		session.awaitingSearch = false;
 		session.page = 0;
 
 		GuiUtil.openMain(player, session);

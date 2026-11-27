@@ -24,7 +24,19 @@ public final class GambleSession {
 	public final SimpleInventory wager = new SimpleInventory(WAGER_SIZE);
 	public Item target;
 	public GamblingLoot.Tier filter;
+	public GamblingLoot.Category category;
+	/** Text typed in chat for the prize search; null = no search. */
+	public String search;
+	public boolean sortAlphabetical;
+	/** True while we are waiting for the player to type a search in chat. */
+	public boolean awaitingSearch;
 	public int page;
+
+	/** The last thing this player won, shown in the main screen. */
+	public ItemStack lastReward;
+	public GamblingLoot.Tier lastTier;
+	public boolean lastHit;
+	public boolean lastWasTarget;
 	/** True while one of our screens is opening another one, so items are not handed back. */
 	public boolean switching;
 	public ServerWorld world;
@@ -32,6 +44,11 @@ public final class GambleSession {
 
 	public static GambleSession of(ServerPlayerEntity player) {
 		return SESSIONS.computeIfAbsent(player.getUuid(), id -> new GambleSession());
+	}
+
+	/** The session if the player has one, without creating it. */
+	public static GambleSession peek(ServerPlayerEntity player) {
+		return SESSIONS.get(player.getUuid());
 	}
 
 	public static void onDisconnect(ServerPlayerEntity player) {

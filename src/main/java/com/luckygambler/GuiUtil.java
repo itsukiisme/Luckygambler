@@ -42,14 +42,14 @@ public final class GuiUtil {
 	public static void openMain(ServerPlayerEntity player, GambleSession session) {
 		player.openHandledScreen(new SimpleNamedScreenHandlerFactory(
 			(syncId, inventory, ignored) -> new GambleScreenHandler(syncId, inventory, session, player),
-			Text.literal("Lucky Gambler")
+			Text.literal("Lucky Gambler").formatted(Formatting.GOLD, Formatting.BOLD)
 		));
 	}
 
 	public static void openPicker(ServerPlayerEntity player, GambleSession session) {
 		player.openHandledScreen(new SimpleNamedScreenHandlerFactory(
 			(syncId, inventory, ignored) -> new PickerScreenHandler(syncId, inventory, session, player),
-			Text.literal("Choose your prize")
+			Text.literal("Choose your prize").formatted(Formatting.DARK_AQUA, Formatting.BOLD)
 		));
 	}
 

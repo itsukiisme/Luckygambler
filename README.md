@@ -6,8 +6,11 @@ Type **/gamble** to open the gambling screen. It is a normal chest-style screen,
 - **Top row: chance indicator.** A coloured bar plus the exact win chance (red = low, lime = high).
 - **Left: wager area.** Put ANY items in. Stack as many as you like. Rarer items are worth much more.
 - **Right column:**
-  - Compass / prize slot: click to browse every item in the game (filter by tier, 45 per page),
-    or click it while holding an item to choose that item. Right-click clears it (random prize).
+  - Compass / prize slot: click to browse every item in the game, or click it while holding an item
+    to choose that item. Right-click clears it (random prize).
+  - **Finding items fast:** in the browser, click the name tag to type a name in chat
+    (or use `/gamble search diamond sword`), filter by tier or category (Blocks, Tools, Combat, Food, Other),
+    switch sorting (rarest first / A to Z), and shift-click the arrows to jump 5 pages.
   - GAMBLE button.
   - Wager value, "take everything back" hopper, and a help book.
 - Closing the screen returns your items.

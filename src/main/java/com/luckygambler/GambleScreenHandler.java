@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.LoreComponent;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.player.PlayerInventory;
@@ -251,6 +253,11 @@ public class GambleScreenHandler extends ScreenHandler {
 
 		session.wager.clear();
 
+		session.lastReward = reward.copy();
+		session.lastTier = tier;
+		session.lastHit = hit;
+		session.lastWasTarget = target != null;
+
 		Text rewardName = reward.getName();
 		int rewardCount = reward.getCount();
 		player.getInventory().offerOrDrop(reward);
@@ -342,11 +349,23 @@ public class GambleScreenHandler extends ScreenHandler {
 		double playerLuck = player.getAttributeValue(EntityAttributes.LUCK);
 		Item target = session.target;
 
-		// ---- background
+		// ---- background: black, with a bottom border coloured by the chosen prize's tier
+		Item accentPane = Items.PURPLE_STAINED_GLASS_PANE;
+		if (target != null) {
+			accentPane = switch (GamblingLoot.classify(target)) {
+				case BUST -> Items.GRAY_STAINED_GLASS_PANE;
+				case COMMON -> Items.WHITE_STAINED_GLASS_PANE;
+				case UNCOMMON -> Items.YELLOW_STAINED_GLASS_PANE;
+				case RARE -> Items.LIGHT_BLUE_STAINED_GLASS_PANE;
+				case EPIC -> Items.MAGENTA_STAINED_GLASS_PANE;
+				case LEGENDARY -> Items.ORANGE_STAINED_GLASS_PANE;
+			};
+		}
 		ItemStack background = GuiUtil.filler(Items.BLACK_STAINED_GLASS_PANE);
+		ItemStack accent = GuiUtil.filler(accentPane);
 		for (int i = 0; i < SIZE; i++) {
 			if (CONTAINER_TO_WAGER[i] < 0) {
-				view.setStack(i, background.copy());
+				view.setStack(i, (i >= 45 ? accent : background).copy());
 			}
 		}
 
@@ -380,22 +399,16 @@ public class GambleScreenHandler extends ScreenHandler {
 		if (wagerValue > 0.0 && filled == 0) {
 			filled = 1;
 		}
-		Item pane;
-		if (shownChance < 0.10) {
-			pane = Items.RED_STAINED_GLASS_PANE;
-		} else if (shownChance < 0.25) {
-			pane = Items.ORANGE_STAINED_GLASS_PANE;
-		} else if (shownChance < 0.45) {
-			pane = Items.YELLOW_STAINED_GLASS_PANE;
-		} else {
-			pane = Items.LIME_STAINED_GLASS_PANE;
-		}
+		// A "meter": each filled pane gets the colour of its position (red -> orange -> yellow -> lime).
+		Item[] ramp = {
+			Items.RED_STAINED_GLASS_PANE, Items.RED_STAINED_GLASS_PANE,
+			Items.ORANGE_STAINED_GLASS_PANE, Items.ORANGE_STAINED_GLASS_PANE,
+			Items.YELLOW_STAINED_GLASS_PANE, Items.YELLOW_STAINED_GLASS_PANE,
+			Items.LIME_STAINED_GLASS_PANE, Items.LIME_STAINED_GLASS_PANE, Items.LIME_STAINED_GLASS_PANE
+		};
 		for (int i = 0; i < 9; i++) {
-			if (i < filled) {
-				view.setStack(i, GuiUtil.button(pane, barName, barLore, false));
-			} else {
-				view.setStack(i, GuiUtil.button(Items.GRAY_STAINED_GLASS_PANE, barName, barLore, false));
-			}
+			Item pane = i < filled ? ramp[i] : Items.GRAY_STAINED_GLASS_PANE;
+			view.setStack(i, GuiUtil.button(pane, barName, barLore, false));
 		}
 
 		// ---- target selector
@@ -421,6 +434,8 @@ public class GambleScreenHandler extends ScreenHandler {
 				List.of(
 					GuiUtil.line("Tier: " + tier.label, tier.color),
 					GuiUtil.line(String.format("Win chance now: %.1f%%", shownChance * 100.0), Formatting.WHITE),
+					GuiUtil.line(String.format("Max possible: %.0f%%", GamblingLoot.tierCap(tier) * 100.0), Formatting.GRAY),
+					GuiUtil.line("Wager value for half of max: ~" + format(GamblingLoot.HALF_RATIO * GamblingLoot.tierValue(tier)), Formatting.GRAY),
 					GuiUtil.line(" ", Formatting.GRAY),
 					GuiUtil.line("Click: pick a different prize", Formatting.GREEN),
 					GuiUtil.line("Right-click: clear (random prize)", Formatting.GREEN)
@@ -461,6 +476,26 @@ public class GambleScreenHandler extends ScreenHandler {
 			),
 			false
 		));
+
+		// ---- last result
+		if (session.lastReward == null) {
+			view.setStack(35, GuiUtil.button(
+				Items.CHEST,
+				GuiUtil.line("Last result", Formatting.WHITE, Formatting.BOLD),
+				List.of(GuiUtil.line("Nothing yet. Place a bet!", Formatting.GRAY)),
+				false
+			));
+		} else {
+			ItemStack shown = session.lastReward.copy();
+			GamblingLoot.Tier lastTier = session.lastTier;
+			String verdict = session.lastWasTarget ? (session.lastHit ? "You won your prize!" : "Missed. Consolation prize.") : "Random prize";
+			shown.set(DataComponentTypes.LORE, new LoreComponent(new ArrayList<>(List.of(
+				GuiUtil.line("Last result: " + verdict, session.lastHit ? Formatting.GREEN : Formatting.RED),
+				GuiUtil.line("Tier: " + lastTier.label, lastTier.color)
+			))));
+			shown.set(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE, session.lastHit && lastTier.ordinal() >= GamblingLoot.Tier.RARE.ordinal());
+			view.setStack(35, shown);
+		}
 
 		// ---- return button
 		view.setStack(RETURN_SLOT, GuiUtil.button(
