@@ -1,0 +1,240 @@
+package com.luckygambler;
+
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.registry.Registries;
+import net.minecraft.resource.featuretoggle.FeatureSet;
+import net.minecraft.util.Formatting;
+import net.minecraft.util.math.random.Random;
+
+/**
+ * All of the gambling math lives here.
+ *
+ * HOW IT WORKS
+ *  1. EVERY item in the game (vanilla and modded) is automatically sorted into a tier:
+ *     Bust, Common, Uncommon, Rare, Epic or Legendary (see classify()).
+ *  2. The item you wager has a level 0..4 from its own tier. Rarer item = more luck.
+ *  3. Luck multiplier = 1 + LUCK_PER_LEVEL * level (+ a bit for the player's Luck attribute).
+ *  4. Each tier's chance = baseWeight * multiplier^tierIndex, so luck helps rare tiers most.
+ *  5. A tier is rolled, then a random item from that tier's pool is given.
+ */
+public final class GamblingLoot {
+	private GamblingLoot() {}
+
+	public enum Tier {
+		//     label        colour                     base weight (the rarer, the smaller)
+		BUST("Bust", Formatting.GRAY, 40.0),
+		COMMON("Common", Formatting.WHITE, 35.0),
+		UNCOMMON("Uncommon", Formatting.YELLOW, 17.0),
+		RARE("Rare", Formatting.AQUA, 6.0),
+		EPIC("Epic", Formatting.LIGHT_PURPLE, 1.8),
+		LEGENDARY("Legendary", Formatting.GOLD, 0.2);
+
+		public final String label;
+		public final Formatting color;
+		public final double baseWeight;
+
+		Tier(String label, Formatting color, double baseWeight) {
+			this.label = label;
+			this.color = color;
+			this.baseWeight = baseWeight;
+		}
+	}
+
+	public static final String[] LEVEL_NAMES = {"Common", "Uncommon", "Rare", "Epic", "Legendary"};
+	public static final int MAX_LEVEL = 4;
+
+	/** How much each wager level adds to the luck multiplier. Raise for easier gambling. */
+	public static final double LUCK_PER_LEVEL = 0.9;
+	/** Extra multiplier per point of the player's Luck attribute (Potion of Luck etc). */
+	public static final double LUCK_PER_ATTRIBUTE = 0.25;
+
+	public record Result(Tier tier, ItemStack stack) {}
+
+	// ---------------------------------------------------------------------------------
+	// Item classification. Edit these lists to move items between tiers.
+	// ---------------------------------------------------------------------------------
+
+	/** Items that can never be won (technical, unobtainable, or useless as a default stack). */
+	private static final Set<String> EXCLUDED_IDS = Set.of(
+		"air", "barrier", "light", "structure_void", "structure_block", "jigsaw", "debug_stick",
+		"command_block", "chain_command_block", "repeating_command_block", "command_block_minecart",
+		"knowledge_book", "bedrock", "spawner", "trial_spawner", "vault", "reinforced_deepslate",
+		"end_portal_frame", "farmland", "budding_amethyst", "petrified_oak_slab", "player_head",
+		"enchanted_book", "written_book", "filled_map", "potion", "splash_potion", "lingering_potion",
+		"tipped_arrow", "test_block", "test_instance_block"
+	);
+
+	private static final Set<Item> BUST_ITEMS = Set.of(
+		Items.STICK, Items.DIRT, Items.COARSE_DIRT, Items.GRAVEL, Items.ROTTEN_FLESH,
+		Items.POISONOUS_POTATO, Items.SPIDER_EYE, Items.COBBLESTONE, Items.COBBLED_DEEPSLATE,
+		Items.NETHERRACK, Items.SAND, Items.ANDESITE, Items.DIORITE, Items.GRANITE, Items.TUFF,
+		Items.WHEAT_SEEDS, Items.FLINT, Items.BONE, Items.STRING
+	);
+
+	private static final Set<String> EPIC_IDS = Set.of(
+		"netherite_scrap", "ancient_debris", "totem_of_undying", "shulker_shell", "heart_of_the_sea",
+		"trident", "diamond_block", "conduit", "wither_skeleton_skull", "echo_shard",
+		"recovery_compass", "end_crystal", "netherite_upgrade_smithing_template", "ominous_trial_key",
+		"nautilus_shell", "breeze_rod", "sculk_catalyst", "creaking_heart"
+	);
+
+	private static final Set<String> LEGENDARY_IDS = Set.of(
+		"nether_star", "beacon", "elytra", "enchanted_golden_apple", "dragon_egg", "dragon_head",
+		"mace", "heavy_core"
+	);
+
+	private static final Set<String> RARE_IDS = Set.of(
+		"golden_apple", "blaze_rod", "name_tag", "saddle", "emerald_block", "lodestone", "ender_eye",
+		"dragon_breath", "enchanting_table", "ender_chest", "respawn_anchor", "sponge", "wet_sponge",
+		"experience_bottle", "wind_charge", "crossbow", "bundle", "tnt", "crying_obsidian", "obsidian"
+	);
+
+	private static final String[] UNCOMMON_KEYWORDS = {
+		"iron", "gold", "emerald", "lapis", "redstone", "quartz", "amethyst", "ender_pearl",
+		"smithing_template", "banner_pattern", "pottery_sherd", "bell", "chainmail", "horse_armor",
+		"ghast_tear", "glow_ink_sac", "prismarine", "enchant", "shield", "bow", "firework"
+	};
+
+	/** The tier an item belongs to: the higher of our name-based list and its vanilla rarity. */
+	public static Tier classify(Item item) {
+		String id = Registries.ITEM.getId(item).getPath();
+
+		if (BUST_ITEMS.contains(item)) {
+			return Tier.BUST;
+		}
+
+		Tier byName = Tier.COMMON;
+		if (LEGENDARY_IDS.contains(id)
+			|| (id.startsWith("netherite_") && !id.equals("netherite_scrap") && !id.contains("smithing_template"))) {
+			byName = Tier.LEGENDARY;
+		} else if (EPIC_IDS.contains(id)) {
+			byName = Tier.EPIC;
+		} else if (RARE_IDS.contains(id) || id.contains("diamond") || id.contains("music_disc") || id.contains("spawn_egg")) {
+			byName = Tier.RARE;
+		} else {
+			for (String keyword : UNCOMMON_KEYWORDS) {
+				if (id.contains(keyword)) {
+					byName = Tier.UNCOMMON;
+					break;
+				}
+			}
+		}
+
+		Tier byRarity = switch (item.getDefaultStack().getRarity()) {
+			case COMMON -> Tier.COMMON;
+			case UNCOMMON -> Tier.UNCOMMON;
+			case RARE -> Tier.RARE;
+			case EPIC -> Tier.EPIC;
+		};
+
+		return byName.ordinal() >= byRarity.ordinal() ? byName : byRarity;
+	}
+
+	/** 0 (Common) .. 4 (Legendary). Bust items count as level 0 too. */
+	public static int wagerLevel(ItemStack stack) {
+		int level = Math.max(0, classify(stack.getItem()).ordinal() - 1);
+		return Math.min(MAX_LEVEL, level);
+	}
+
+	// ---------------------------------------------------------------------------------
+	// Prize pools (every registered item, built once on first use)
+	// ---------------------------------------------------------------------------------
+
+	private static Map<Tier, List<Item>> pools;
+
+	private static synchronized Map<Tier, List<Item>> pools(FeatureSet enabledFeatures) {
+		if (pools == null) {
+			Map<Tier, List<Item>> built = new EnumMap<>(Tier.class);
+			for (Tier tier : Tier.values()) {
+				built.put(tier, new ArrayList<>());
+			}
+			for (Item item : Registries.ITEM) {
+				String id = Registries.ITEM.getId(item).getPath();
+				if (EXCLUDED_IDS.contains(id) || id.startsWith("infested_") || id.startsWith("test_")) {
+					continue;
+				}
+				if (!item.isEnabled(enabledFeatures)) {
+					continue;
+				}
+				built.get(classify(item)).add(item);
+			}
+			pools = built;
+		}
+		return pools;
+	}
+
+	public static int poolSize(Tier tier, FeatureSet enabledFeatures) {
+		return pools(enabledFeatures).get(tier).size();
+	}
+
+	// ---------------------------------------------------------------------------------
+	// Odds and rolling
+	// ---------------------------------------------------------------------------------
+
+	public static double luckMultiplier(int level, double playerLuck) {
+		return 1.0 + LUCK_PER_LEVEL * level + LUCK_PER_ATTRIBUTE * Math.max(0.0, playerLuck);
+	}
+
+	/** Probability (0..1) of each tier, indexed by Tier.ordinal(). */
+	public static double[] odds(int level, double playerLuck) {
+		double mult = luckMultiplier(level, playerLuck);
+		Tier[] tiers = Tier.values();
+		double[] weights = new double[tiers.length];
+		double total = 0.0;
+		for (int i = 0; i < tiers.length; i++) {
+			weights[i] = tiers[i].baseWeight * Math.pow(mult, i);
+			total += weights[i];
+		}
+		for (int i = 0; i < weights.length; i++) {
+			weights[i] /= total;
+		}
+		return weights;
+	}
+
+	public static Result roll(Random random, int level, double playerLuck, FeatureSet enabledFeatures) {
+		Tier[] tiers = Tier.values();
+		double[] odds = odds(level, playerLuck);
+		Map<Tier, List<Item>> allPools = pools(enabledFeatures);
+
+		double pick = random.nextDouble();
+		Tier chosen = tiers[tiers.length - 1];
+		for (int i = 0; i < tiers.length; i++) {
+			pick -= odds[i];
+			if (pick < 0.0) {
+				chosen = tiers[i];
+				break;
+			}
+		}
+
+		// If a tier happens to be empty, fall back to the next lower one that has items.
+		int idx = chosen.ordinal();
+		while (idx > 0 && allPools.get(tiers[idx]).isEmpty()) {
+			idx--;
+		}
+		chosen = tiers[idx];
+
+		List<Item> pool = allPools.get(chosen);
+		Item item = pool.get(random.nextInt(pool.size()));
+
+		int cap = switch (chosen) {
+			case BUST -> 8;
+			case COMMON -> 16;
+			case UNCOMMON -> 8;
+			case RARE -> 4;
+			case EPIC -> 2;
+			case LEGENDARY -> 1;
+		};
+		int max = Math.max(1, Math.min(cap, item.getMaxCount()));
+		int count = 1 + random.nextInt(max);
+
+		return new Result(chosen, new ItemStack(item, count));
+	}
+}

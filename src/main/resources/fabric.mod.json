@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "luckygambler",
+  "version": "${version}",
+  "name": "Lucky Gambler",
+  "description": "Type /gamble to gamble the item in your hand for any item in the game. The rarer the item you gamble, the better your luck. The rarer the prize, the harder it is to win.",
+  "authors": [],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.luckygambler.LuckyGambler"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
