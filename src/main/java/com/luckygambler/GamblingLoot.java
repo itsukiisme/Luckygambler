@@ -1,11 +1,15 @@
 package com.luckygambler;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
+import net.minecraft.inventory.Inventory;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -20,10 +24,14 @@ import net.minecraft.util.math.random.Random;
  * HOW IT WORKS
  *  1. EVERY item in the game (vanilla and modded) is automatically sorted into a tier:
  *     Bust, Common, Uncommon, Rare, Epic or Legendary (see classify()).
- *  2. The item you wager has a level 0..4 from its own tier. Rarer item = more luck.
- *  3. Luck multiplier = 1 + LUCK_PER_LEVEL * level (+ a bit for the player's Luck attribute).
- *  4. Each tier's chance = baseWeight * multiplier^tierIndex, so luck helps rare tiers most.
- *  5. A tier is rolled, then a random item from that tier's pool is given.
+ *  2. Every tier has a "value". The items you put in the wager area add up to a wager value.
+ *     Stacking the same item has diminishing returns (count ^ STACK_EXPONENT), so it
+ *     helps but can never get silly.
+ *  3. TARGET MODE: you pick a prize. Win chance = tierCap * r / (r + HALF_RATIO) where
+ *     r = wager value / prize value. The rarer the prize, the lower its cap, so the chance
+ *     can never go too high, and rare prizes are always hard.
+ *  4. RANDOM MODE (no target): the wager value sets a luck level 0..4, which tilts a
+ *     random roll toward rarer tiers.
  */
 public final class GamblingLoot {
 	private GamblingLoot() {}
@@ -51,12 +59,55 @@ public final class GamblingLoot {
 	public static final String[] LEVEL_NAMES = {"Common", "Uncommon", "Rare", "Epic", "Legendary"};
 	public static final int MAX_LEVEL = 4;
 
-	/** How much each wager level adds to the luck multiplier. Raise for easier gambling. */
+	/** How much each luck level adds to the random-mode multiplier. */
 	public static final double LUCK_PER_LEVEL = 0.9;
 	/** Extra multiplier per point of the player's Luck attribute (Potion of Luck etc). */
 	public static final double LUCK_PER_ATTRIBUTE = 0.25;
 
+	/** Stacking: a stack of N counts as N ^ STACK_EXPONENT items. Lower = stacking helps less. */
+	public static final double STACK_EXPONENT = 0.75;
+	/** Target mode: wager/prize ratio at which you reach half of the tier's max chance. */
+	public static final double HALF_RATIO = 1.5;
+	/** Random mode: wager value at which you reach half of the max luck level. */
+	public static final double LEVEL_HALF_VALUE = 40.0;
+
 	public record Result(Tier tier, ItemStack stack) {}
+
+	/** How much one item of this tier is worth when wagered, and how hard it is to win. */
+	public static double tierValue(Tier tier) {
+		return switch (tier) {
+			case BUST -> 1.0;
+			case COMMON -> 2.0;
+			case UNCOMMON -> 8.0;
+			case RARE -> 30.0;
+			case EPIC -> 120.0;
+			case LEGENDARY -> 500.0;
+		};
+	}
+
+	/** The highest win chance you can EVER get for a prize of this tier, no matter how much you stack. */
+	public static double tierCap(Tier tier) {
+		return switch (tier) {
+			case BUST -> 0.90;
+			case COMMON -> 0.85;
+			case UNCOMMON -> 0.70;
+			case RARE -> 0.50;
+			case EPIC -> 0.32;
+			case LEGENDARY -> 0.18;
+		};
+	}
+
+	/** How many of a prize you get at most. */
+	public static int countCap(Tier tier) {
+		return switch (tier) {
+			case BUST -> 8;
+			case COMMON -> 16;
+			case UNCOMMON -> 8;
+			case RARE -> 4;
+			case EPIC -> 2;
+			case LEGENDARY -> 1;
+		};
+	}
 
 	// ---------------------------------------------------------------------------------
 	// Item classification. Edit these lists to move items between tiers.
@@ -103,8 +154,14 @@ public final class GamblingLoot {
 		"ghast_tear", "glow_ink_sac", "prismarine", "enchant", "shield", "bow", "firework"
 	};
 
+	private static final Map<Item, Tier> TIER_CACHE = new ConcurrentHashMap<>();
+
 	/** The tier an item belongs to: the higher of our name-based list and its vanilla rarity. */
 	public static Tier classify(Item item) {
+		return TIER_CACHE.computeIfAbsent(item, GamblingLoot::computeTier);
+	}
+
+	private static Tier computeTier(Item item) {
 		String id = Registries.ITEM.getId(item).getPath();
 
 		if (BUST_ITEMS.contains(item)) {
@@ -138,12 +195,6 @@ public final class GamblingLoot {
 		return byName.ordinal() >= byRarity.ordinal() ? byName : byRarity;
 	}
 
-	/** 0 (Common) .. 4 (Legendary). Bust items count as level 0 too. */
-	public static int wagerLevel(ItemStack stack) {
-		int level = Math.max(0, classify(stack.getItem()).ordinal() - 1);
-		return Math.min(MAX_LEVEL, level);
-	}
-
 	// ---------------------------------------------------------------------------------
 	// Prize pools (every registered item, built once on first use)
 	// ---------------------------------------------------------------------------------
@@ -166,25 +217,72 @@ public final class GamblingLoot {
 				}
 				built.get(classify(item)).add(item);
 			}
+			for (List<Item> list : built.values()) {
+				list.sort((a, b) -> Registries.ITEM.getId(a).toString().compareTo(Registries.ITEM.getId(b).toString()));
+			}
 			pools = built;
 		}
 		return pools;
+	}
+
+	public static List<Item> pool(Tier tier, FeatureSet enabledFeatures) {
+		return Collections.unmodifiableList(pools(enabledFeatures).get(tier));
 	}
 
 	public static int poolSize(Tier tier, FeatureSet enabledFeatures) {
 		return pools(enabledFeatures).get(tier).size();
 	}
 
+	/** True if this item is allowed to be a prize (so it can be chosen as a target). */
+	public static boolean isPrize(Item item, FeatureSet enabledFeatures) {
+		return pools(enabledFeatures).get(classify(item)).contains(item);
+	}
+
 	// ---------------------------------------------------------------------------------
-	// Odds and rolling
+	// Wager value, odds and rolling
 	// ---------------------------------------------------------------------------------
 
-	public static double luckMultiplier(int level, double playerLuck) {
+	/** Total value of everything in the wager area. The same item in several slots is merged first. */
+	public static double wagerValue(Inventory wager) {
+		Map<Item, Integer> totals = new HashMap<>();
+		for (int i = 0; i < wager.size(); i++) {
+			ItemStack stack = wager.getStack(i);
+			if (!stack.isEmpty()) {
+				totals.merge(stack.getItem(), stack.getCount(), Integer::sum);
+			}
+		}
+		double value = 0.0;
+		for (Map.Entry<Item, Integer> entry : totals.entrySet()) {
+			value += tierValue(classify(entry.getKey())) * Math.pow(entry.getValue(), STACK_EXPONENT);
+		}
+		return value;
+	}
+
+	public static int itemCount(Inventory wager) {
+		int count = 0;
+		for (int i = 0; i < wager.size(); i++) {
+			count += wager.getStack(i).getCount();
+		}
+		return count;
+	}
+
+	/** Target mode: chance (0..1) to win the chosen prize. */
+	public static double winChance(Tier target, double wagerValue, double playerLuck) {
+		double ratio = wagerValue / tierValue(target) * (1.0 + 0.1 * Math.max(0.0, playerLuck));
+		return tierCap(target) * ratio / (ratio + HALF_RATIO);
+	}
+
+	/** Random mode: continuous luck level 0..MAX_LEVEL from the wager value. */
+	public static double luckLevel(double wagerValue) {
+		return MAX_LEVEL * wagerValue / (wagerValue + LEVEL_HALF_VALUE);
+	}
+
+	public static double luckMultiplier(double level, double playerLuck) {
 		return 1.0 + LUCK_PER_LEVEL * level + LUCK_PER_ATTRIBUTE * Math.max(0.0, playerLuck);
 	}
 
-	/** Probability (0..1) of each tier, indexed by Tier.ordinal(). */
-	public static double[] odds(int level, double playerLuck) {
+	/** Random mode: probability (0..1) of each tier, indexed by Tier.ordinal(). */
+	public static double[] odds(double level, double playerLuck) {
 		double mult = luckMultiplier(level, playerLuck);
 		Tier[] tiers = Tier.values();
 		double[] weights = new double[tiers.length];
@@ -199,10 +297,29 @@ public final class GamblingLoot {
 		return weights;
 	}
 
-	public static Result roll(Random random, int level, double playerLuck, FeatureSet enabledFeatures) {
+	public static ItemStack stackOf(Item item, Tier tier, Random random) {
+		int max = Math.max(1, Math.min(countCap(tier), item.getMaxCount()));
+		return new ItemStack(item, 1 + random.nextInt(max));
+	}
+
+	/** A random item of the given tier (falls back to lower tiers if a tier is empty). */
+	public static Result randomFromTier(Tier tier, Random random, FeatureSet enabledFeatures) {
+		Tier[] tiers = Tier.values();
+		Map<Tier, List<Item>> allPools = pools(enabledFeatures);
+		int idx = tier.ordinal();
+		while (idx > 0 && allPools.get(tiers[idx]).isEmpty()) {
+			idx--;
+		}
+		Tier chosen = tiers[idx];
+		List<Item> pool = allPools.get(chosen);
+		Item item = pool.get(random.nextInt(pool.size()));
+		return new Result(chosen, stackOf(item, chosen, random));
+	}
+
+	/** Random mode roll. */
+	public static Result roll(Random random, double level, double playerLuck, FeatureSet enabledFeatures) {
 		Tier[] tiers = Tier.values();
 		double[] odds = odds(level, playerLuck);
-		Map<Tier, List<Item>> allPools = pools(enabledFeatures);
 
 		double pick = random.nextDouble();
 		Tier chosen = tiers[tiers.length - 1];
@@ -213,28 +330,6 @@ public final class GamblingLoot {
 				break;
 			}
 		}
-
-		// If a tier happens to be empty, fall back to the next lower one that has items.
-		int idx = chosen.ordinal();
-		while (idx > 0 && allPools.get(tiers[idx]).isEmpty()) {
-			idx--;
-		}
-		chosen = tiers[idx];
-
-		List<Item> pool = allPools.get(chosen);
-		Item item = pool.get(random.nextInt(pool.size()));
-
-		int cap = switch (chosen) {
-			case BUST -> 8;
-			case COMMON -> 16;
-			case UNCOMMON -> 8;
-			case RARE -> 4;
-			case EPIC -> 2;
-			case LEGENDARY -> 1;
-		};
-		int max = Math.max(1, Math.min(cap, item.getMaxCount()));
-		int count = 1 + random.nextInt(max);
-
-		return new Result(chosen, new ItemStack(item, count));
+		return randomFromTier(chosen, random, enabledFeatures);
 	}
 }
